@@ -1,0 +1,21 @@
+.DS_Store
+**/.DS_Store
+node_modules/
+dist/
+*.log
+
+# CDK（infra/ 固有の除外は infra/.gitignore で管理）
+cdk.out/
+
+# Frontend
+frontend/.env.local
+frontend/.env.*.local
+
+# 秘密情報（CloudFront 署名用の秘密鍵など）
+*.pem
+secrets/
+
+# ローカルメモ / AI
+mywork
+CLAUDE.md
+.claude
