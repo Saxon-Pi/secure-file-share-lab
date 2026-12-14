@@ -1,21 +1,55 @@
+# =========================================================
+# パブリックリポジトリのため、秘密情報・環境固有情報は絶対にコミットしない
+# =========================================================
+
+# --- OS / エディタ ---
 .DS_Store
 **/.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# --- 依存関係・ビルド成果物 ---
 node_modules/
 dist/
 *.log
+*.tsbuildinfo
+coverage/
 
-# CDK（infra/ 固有の除外は infra/.gitignore で管理）
-cdk.out/
+# --- 環境変数（API キー・User Pool ID・ドメインなど）---
+.env
+.env.*
+!.env.example
 
-# Frontend
-frontend/.env.local
-frontend/.env.*.local
-
-# 秘密情報（CloudFront 署名用の秘密鍵など）
+# --- 秘密鍵・証明書（CloudFront 署名用の秘密鍵など）---
 *.pem
+*.key
+*.p12
+*.pfx
 secrets/
 
-# ローカルメモ / AI
+# --- AWS CDK ---
+# cdk.out：synth 結果。アカウント ID やアセットが含まれる
+cdk.out/
+# cdk.context.json：アカウント ID・VPC などの lookup 結果がキャッシュされる
+# （本来はコミット推奨だが、パブリックリポジトリのため除外する）
+cdk.context.json
+# cdk deploy --outputs-file の出力（URL・User Pool ID など）
+outputs.json
+cdk-outputs.json
+
+# --- Nuxt ---
+.nuxt/
+.output/
+.data/
+.nitro/
+.cache/
+
+# --- AWS 認証情報（念のため）---
+.aws/
+credentials
+
+# --- ローカルメモ / AI ---
 mywork
 CLAUDE.md
-.claude
+.claude/
