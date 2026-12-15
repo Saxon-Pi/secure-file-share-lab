@@ -133,3 +133,4 @@ secure-file-share-lab/
 ## Documents
 
 - [00. 全体設計](docs/00_overview_design.md)
+- [01. CloudFront + S3 で SPA を配信する](docs/01_cloudfront_s3.md)
