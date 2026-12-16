@@ -45,6 +45,10 @@ cdk-outputs.json
 .nitro/
 .cache/
 
+# --- ローカルの環境設定（AWS プロファイル名など）---
+mise.local.toml
+.mise.local.toml
+
 # --- AWS 認証情報（念のため）---
 .aws/
 credentials

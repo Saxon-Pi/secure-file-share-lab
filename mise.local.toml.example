@@ -1,0 +1,7 @@
+# このファイルを mise.local.toml にコピーして、自分の環境の値を設定する
+# （mise.local.toml は .gitignore 済み。設定後に `mise trust` を実行）
+[env]
+# このリポジトリで使う AWS CLI のプロファイル名
+AWS_PROFILE = "your-profile-name"
+# デプロイを許可する AWS アカウント ID（infra/bin/infra.ts のチェックで使用）
+LAB_AWS_ACCOUNT_ID = "123456789012"

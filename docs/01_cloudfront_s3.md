@@ -151,7 +151,96 @@ AWS 側：同じシークレットを知っているので、同じ手順で署�
 
 ## 3. 実装
 
-（これから）
+### 3-1. CDK プロジェクトの構成（`cdk init app --language typescript`）
+
+| ファイル | 役割 |
+| --- | --- |
+| `cdk.json` | CDK CLI の設定。`app` に「CDK アプリの起動コマンド」が書かれている。`context` は機能フラグ（新しい安全なデフォルトを有効にするスイッチ） |
+| `bin/infra.ts` | エントリーポイント。`App` を作り、その中に `Stack` を置く。**どのアカウント / リージョンにデプロイするか（env）** はここで決める |
+| `lib/secure-file-share-stack.ts` | スタックの定義。S3 や CloudFront などのリソースはここに書く |
+| `test/` | Jest によるテスト。合成されたテンプレートの内容を検証できる |
+| `package.json` | 依存パッケージ。`aws-cdk-lib`（Construct のライブラリ）と `aws-cdk`（CLI）は別物 |
+| `cdk.out/` | `cdk synth` の出力先（CloudFormation テンプレート）。Git には含めない |
+
+### 3-2. CDK が動く流れ
+
+```text
+cdk synth / deploy
+   │ ① cdk.json の "app" コマンドを実行（bin/infra.ts を TypeScript のまま実行）
+   ▼
+App ─ Stack ─ Construct（S3 バケットなど）   ← TypeScript のオブジェクトの木（Construct ツリー）
+   │ ② 合成（synth）
+   ▼
+cdk.out/SecureFileShareLab.template.json     ← CloudFormation テンプレート
+   │ ③ デプロイ：チェンジセットを作成 → 実行（bootstrap で作ったロールを使う）
+   ▼
+AWS リソース
+```
+
+- CDK は **「CloudFormation テンプレートを生成するプログラム」**。実際にリソースを作るのは CloudFormation
+- Terraform との違い：state を自分で管理しない（CloudFormation のスタックが状態を持つ）
+
+### 3-3. デプロイ先アカウントの安全装置
+
+業務アカウントへの誤デプロイ（6 章参照）の再発防止として、2 段構えにする
+
+| 段 | 仕組み | 止まるタイミング |
+| --- | --- | --- |
+| 1 | `mise.local.toml` で、このリポジトリにいる間だけ `AWS_PROFILE` を学習用プロファイルに固定 | そもそも間違った認証情報を使わない |
+| 2 | `bin/infra.ts` で `CDK_DEFAULT_ACCOUNT`（今の認証情報のアカウント）と `LAB_AWS_ACCOUNT_ID`（許可したアカウント）を比較し、不一致ならエラー | `cdk synth` / `diff` / `deploy` の最初 |
+| 3 | スタックの `env.account` を明示 | 別アカウントの認証情報ではデプロイ自体が失敗する |
+
+- アカウント ID はパブリックリポジトリに書かず、Git 管理外の `mise.local.toml` から環境変数で渡す（ひな形は `mise.local.toml.example`）
+
+#### 実装（`infra/bin/infra.ts`）
+
+```ts
+const allowedAccount = process.env.LAB_AWS_ACCOUNT_ID;
+const currentAccount = process.env.CDK_DEFAULT_ACCOUNT;
+
+if (allowedAccount == null) {
+  throw new Error("アカウントが設定されていません")
+}
+
+if (currentAccount !== allowedAccount) {
+  throw new Error("現在使用しているアカウントが学習用アカウントではありません")
+}
+
+new SecureFileShareStack(app, 'SecureFileShareLab', {
+  env: { account: allowedAccount, region: 'ap-northeast-1' }
+});
+```
+
+#### 動作確認
+
+| コマンド | 結果 |
+| --- | --- |
+| `npx cdk synth`（学習用プロファイル） | ⭕ テンプレートが出力される |
+| `AWS_PROFILE=default npx cdk synth`（別アカウントの認証情報） | ⭕ 自分で書いたエラーで停止する |
+
+#### 書いていて学んだこと（TypeScript）
+
+- エラーは文字列ではなく `throw new Error("...")` で投げる。文字列を投げるとスタックトレース（どこで止まったか）が出ない
+- 比較は型変換をしない `===` / `!==` を使う
+- `process.env.XXX` の型は `string | undefined`。`if (...) throw` を通過した後は、TypeScript が `string` と判断してくれる（**型の絞り込み**）
+- `{ account: 値, region: 値 }` はオブジェクトを作る書き方。`account` は項目名で、値には文字列をそのまま渡す
+  - `currentAccount.account` と書いて `Property 'account' does not exist on type 'string'` になった。文字列に `.account` はない
+- 型エラーは CDK のコードが実行される **前**（`cdk.json` の `"app"` にある `npx tsc`）に検出される
+
+### 3-4. 空のスタックを synth して出力を読む
+
+```yaml
+Resources:
+  CDKMetadata:                 # CDK が自動で入れる利用統計用のリソース（AWS リソースは作られない）
+    Type: AWS::CDK::Metadata
+Parameters:
+  BootstrapVersion:            # bootstrap のバージョンを SSM パラメータストアから読む
+    Type: AWS::SSM::Parameter::Value<String>
+    Default: /cdk-bootstrap/hnb659fds/version
+```
+
+- リソースを 1 つも定義していなくても、この 2 つは必ず入る
+- `BootstrapVersion` は「この環境が bootstrap 済みで、バージョンが足りているか」をデプロイ時に確かめるためのもの。bootstrap していないアカウントにデプロイすると、ここで失敗する
 
 ---
 
@@ -285,6 +374,39 @@ aws s3 rb s3://$B
 - バージョニング有効なバケットは、旧バージョン・削除マーカーが残っていると `rb` できない
 - `aws s3 ls` に表示される日時は厳密な作成時刻とは限らない
 
+### ハマったこと：`cdk bootstrap` が `UPDATE_FAILED`（ECR リポジトリが存在しない）
+
+#### 事象
+
+個人アカウントで `cdk bootstrap` を実行すると、次のエラーで失敗した
+
+```text
+UPDATE_FAILED | AWS::ECR::Repository | ContainerAssetsRepository
+The repository with name 'cdk-hnb659fds-container-assets-<account>-ap-northeast-1' does not exist
+```
+
+#### 原因
+
+- このアカウントには過去に作った `CDKToolkit` スタックが残っていた（`UPDATE_` なので新規作成ではなく更新）
+- スタックが管理している ECR リポジトリだけが、過去に手動で削除されていた
+- CloudFormation の記録（ある）と実物（ない）がずれた状態 = **ドリフト**。Terraform の「state と実物のずれ」と同じ
+
+#### 対応
+
+- 他にも CDK でデプロイしたスタックがあり `CDKToolkit` に依存しているため、**スタックの削除・作り直しはしない**
+- 消えたリポジトリを **同じ名前で作り直して** 記録と実物を一致させ、bootstrap を再実行した
+
+```bash
+aws ecr create-repository --repository-name cdk-hnb659fds-container-assets-<account>-ap-northeast-1
+npx aws-cdk bootstrap aws://<account>/ap-northeast-1 --profile <学習用プロファイル>
+```
+
+#### 学んだこと
+
+- IaC が管理しているリソースを手動で消すと、次の更新で失敗する
+- 失敗時はまずスタックの状態（`describe-stacks`）と管理リソース（`list-stack-resources`）を確認する。`UPDATE_ROLLBACK_COMPLETE` は「更新前の状態に戻せた」状態で、壊れてはいない
+- 共有リソースを消す前に、依存している他のスタックがないか確認する
+
 ---
 
 ## 参考資料
@@ -293,5 +415,6 @@ aws s3 rb s3://$B
 - [The confused deputy problem - IAM User Guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/confused-deputy.html)
 - [AWS Signature Version 4 for API requests - IAM User Guide](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv.html)
 - [Blocking public access to your Amazon S3 storage](https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html)
+- [AWS CDK の環境（env）](https://docs.aws.amazon.com/cdk/v2/guide/environments.html)
 - [AWS CDK bootstrapping](https://docs.aws.amazon.com/cdk/v2/guide/bootstrapping.html)
 - [Customize AWS CDK bootstrapping（execution policies）](https://docs.aws.amazon.com/cdk/v2/guide/bootstrapping-customizing.html)
